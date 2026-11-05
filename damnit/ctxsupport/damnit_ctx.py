@@ -14,7 +14,7 @@ import re
 import sys
 from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import  InitVar, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from types import NoneType
@@ -401,7 +401,7 @@ class Cell:
         return d
 
 
-def _normalize_tags(tags) -> tuple[str]:
+def _normalize_tags(tags) -> tuple[str, ...]:
     if tags is None:
         return ()
     if isinstance(tags, str):
@@ -482,12 +482,22 @@ def Group(
         cls.__damnit_group_config__ = RESERVED_GROUP_FIELDS.copy()
         cls.__damnit_group_config__["tags"] = tags
 
+        group_params = {
+            name: o for (name, o) in cls.__dict__.items() if isinstance(o, Parameter)
+        }
+        param_names = tuple(group_params)
+
         annotations = dict(getattr(cls, "__annotations__", {}))
         annotations.update({
             "name": str | None,
             "title": str | None,
             "tags": Iterable[str] | str | None,
             "sep": str,
+        } | {
+            # Define InitVars for parameters, to allow them to be overridden
+            # at group instantiation.
+            name: InitVar[type(p.default)]
+            for name, p in group_params.items()
         })
         cls.__annotations__ = annotations
 
@@ -498,10 +508,18 @@ def Group(
 
         original_post_init = getattr(cls, "__post_init__", None)
 
-        def __post_init__(self):
+        def __post_init__(self, *param_args):
             self.tags = _normalize_tags(self.tags)
             if self.title is None:
                 self.title = self.name
+
+            # dataclass InitVars are passed in positionally, in the same order
+            # that they were defined.
+            for name, val in zip(param_names, param_args):
+                if isinstance(val, Parameter):
+                    continue  # dataclass passed the class attribute in as a default
+                param = getattr(self, name)
+                setattr(self, name, replace(param, default=val))
 
             if original_post_init is not None:
                 original_post_init(self)
@@ -893,6 +911,10 @@ class Pipeline:
     def vars(self):
         """Return the compiled Variable mapping."""
         return self.context.vars
+
+    @property
+    def params(self):
+        return self.context.params
 
     def vars_to_dict(self, inc_transient=False):
         """Return variable metadata suitable for database storage."""
