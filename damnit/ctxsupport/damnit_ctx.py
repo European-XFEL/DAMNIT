@@ -14,7 +14,7 @@ import re
 import sys
 from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import Field, MISSING, dataclass, replace
 from enum import Enum
 from pathlib import Path
 from types import NoneType
@@ -401,7 +401,7 @@ class Cell:
         return d
 
 
-def _normalize_tags(tags) -> tuple[str]:
+def _normalize_tags(tags) -> tuple[str, ...]:
     if tags is None:
         return ()
     if isinstance(tags, str):
@@ -482,33 +482,47 @@ def Group(
         cls.__damnit_group_config__ = RESERVED_GROUP_FIELDS.copy()
         cls.__damnit_group_config__["tags"] = tags
 
-        annotations = dict(getattr(cls, "__annotations__", {}))
-        annotations.update({
-            "name": str | None,
-            "title": str | None,
-            "tags": Iterable[str] | str | None,
-            "sep": str,
-        })
-        cls.__annotations__ = annotations
+        def __init__(self, **kw):
+            # Standard Group metadata
+            if not hasattr(self, "name"):
+                # If one group inherits from another, these attributes should
+                # only be set by the leaf class (the first __init__ method)
+                self.name = kw.pop("name", None)
+                self.title = kw.pop("title", None) or self.name
+                self.sep = kw.pop("sep", "/")
+                tags_input = kw.pop("tags", None)
+                if tags_input is None:  # tags at instantiation override group tags
+                    tags_input = tags
+                self.tags = _normalize_tags(tags_input)
 
-        cls.name = field(default=RESERVED_GROUP_FIELDS["name"], kw_only=True)
-        cls.title = field(default=RESERVED_GROUP_FIELDS["title"], kw_only=True)
-        cls.sep = field(default=RESERVED_GROUP_FIELDS["sep"], kw_only=True)
-        cls.tags = field(default=tags, kw_only=True)
+            # Group fields (dataclass style)
+            for name, ann in cls.__annotations__.items():
+                val = kw.pop(name, MISSING)
+                if val is MISSING:
+                    cv = getattr(cls, name, MISSING)
+                    if isinstance(cv, Field):
+                        if cv.default is not MISSING:
+                            val = cv.default
+                        elif cv.default_factory is not MISSING:
+                            val = cv.default_factory()
+                    elif cv is not MISSING:
+                        val = cv
 
-        original_post_init = getattr(cls, "__post_init__", None)
+                if val is MISSING:
+                    raise TypeError(f"Group parameter {name} is required")
 
-        def __post_init__(self):
-            self.tags = _normalize_tags(self.tags)
-            if self.title is None:
-                self.title = self.name
+                setattr(self, name, val)
 
-            if original_post_init is not None:
-                original_post_init(self)
+            # Override default values in parameters
+            for name, param in cls.__dict__.items():
+                if isinstance(param, Parameter) and name in kw:
+                    setattr(self, name, replace(param, default=kw.pop(name)))
 
-        cls.__post_init__ = __post_init__
+            super(cls, self).__init__(**kw)
 
-        return dataclass(cls, kw_only=True)
+        cls.__init__ = __init__
+
+        return cls
 
     if _cls is None:
         return wrap
@@ -652,8 +666,8 @@ class Pipeline:
     def add(self, *items):
         """Add Variables or Group instances to this Pipeline.
 
-        Items can be Variables, Group instances, dict[str, Group], or sequences
-        of them.
+        Items can be Variables, Parameters, Group instances, dict[str, Group],
+        or sequences of them.
         """
         _items = []
 
@@ -664,7 +678,7 @@ class Pipeline:
             )
 
         def add_item(item):
-            if isinstance(item, Variable) or is_group_instance(item):
+            if isinstance(item, (Variable, Parameter)) or is_group_instance(item):
                 _items.append(item)
                 return
             if isinstance(item, (str, bytes, bytearray)):
@@ -675,7 +689,7 @@ class Pipeline:
                         if value.name is None:
                             value.name = key
                         _items.append(value)
-                    elif isinstance(value, Variable):
+                    elif isinstance(value, (Parameter, Variable)):
                         _items.append(value)
                     elif isinstance(value, dict):
                         add_item(value)
@@ -719,8 +733,8 @@ class Pipeline:
         left_ctx = self.context
         right_ctx = other.context
 
-        vars_by_name = dict(left_ctx.vars)
-        for name, var in right_ctx.vars.items():
+        vars_by_name = dict(left_ctx.contents)
+        for name, var in right_ctx.contents.items():
             existing = vars_by_name.get(name)
             if existing is None:
                 vars_by_name[name] = var
@@ -784,7 +798,7 @@ class Pipeline:
 
         group_items = []
         for item in items or []:
-            if isinstance(item, Variable):
+            if isinstance(item, (Variable, Parameter)):
                 existing = vars_by_name.get(item.name)
                 if existing is not None and existing is not item:
                     raise GroupError(f"Duplicate variable name {item.name!r}")
@@ -827,7 +841,7 @@ class Pipeline:
         ctx = ContextFile.from_str(code, path)
         return cls(name=name, _context=ctx)
 
-    def select(self, *, variables=(), match=(), run_data=None, cluster=None):
+    def select(self, *, variables=(), match=(), set_params=(), run_data=None, cluster=None):
         """Return a new Pipeline filtered to a subset of variables."""
         run_data = self._normalize_run_data(run_data)
         filtered = self.context.filter(
@@ -835,6 +849,7 @@ class Pipeline:
             cluster=cluster,
             name_matches=match,
             variables=variables,
+            set_params=set_params,
         )
 
         new_pipe = self.copy()
@@ -894,6 +909,10 @@ class Pipeline:
         """Return the compiled Variable mapping."""
         return self.context.vars
 
+    @property
+    def params(self):
+        return self.context.params
+
     def vars_to_dict(self, inc_transient=False):
         """Return variable metadata suitable for database storage."""
         return self.context.vars_to_dict(inc_transient=inc_transient)
@@ -911,3 +930,28 @@ def pipeline_scope():
     finally:
         # Reset default pipeline state
         _DEFAULT_PIPELINE_STATE.reset(token)
+
+
+@dataclass()
+class Parameter:
+    default: int | float | bool | str
+    name: str | None = None
+    title: str | None = None
+    description: str = ""
+    tags: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if not isinstance(self.default, (str, int, float, bool)):
+            raise ValueError("Parameter type should be str/int/float/bool")
+
+    def type_name(self):  # Naming scheme matching user-editable variables
+        t = type(self.default)
+        if t is str:
+            return 'string'
+        elif t is int:
+            return 'integer'
+        elif t is float:
+            return 'number'
+        elif t is bool:
+            return 'boolean'
+        raise ValueError(f"Unexpected parameter type {t}")
