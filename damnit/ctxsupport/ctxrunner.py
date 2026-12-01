@@ -435,14 +435,16 @@ class ContextFile:
         if problems:
             raise ContextFileErrors(problems)
 
-    def prepare_param_values(self, cli_params: list[str]) -> dict:
+    def prepare_param_values(self, cli_params: list[str], explicit_params: list[str]) -> dict:
         res = {}
         for p in cli_params:
             name, eq, value_s = p.partition("=")
             if not eq:
                 raise ValueError(f"Malformed parameter specification {p!r}")
             if (param_spec := self.params.get(name)) is None:
-                raise KeyError(f"No parameter named {name!r} in context file")
+                if name in explicit_params:
+                    raise KeyError(f"No parameter named {name!r} in context file")
+                continue  # Ignored parameters removed from context but still in DB
 
             t = type(param_spec.default)
             if t is str:
@@ -867,7 +869,9 @@ def main(argv=None):
             run_data=args.run_data,
             name="default"
         )
-        param_values = pipe_whole._context.prepare_param_values(args.param)
+        param_values = pipe_whole._context.prepare_param_values(
+            args.param, args.param_explicit
+        )
 
         sel = pipe_whole.select(
             run_data=RunData(args.run_data),
