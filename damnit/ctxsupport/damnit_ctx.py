@@ -670,8 +670,8 @@ class Pipeline:
     def add(self, *items):
         """Add Variables or Group instances to this Pipeline.
 
-        Items can be Variables, Group instances, dict[str, Group], or sequences
-        of them.
+        Items can be Variables, Parameters, Group instances, dict[str, Group],
+        or sequences of them.
         """
         _items = []
 
@@ -682,7 +682,7 @@ class Pipeline:
             )
 
         def add_item(item):
-            if isinstance(item, Variable) or is_group_instance(item):
+            if isinstance(item, (Variable, Parameter)) or is_group_instance(item):
                 _items.append(item)
                 return
             if isinstance(item, (str, bytes, bytearray)):
@@ -693,7 +693,7 @@ class Pipeline:
                         if value.name is None:
                             value.name = key
                         _items.append(value)
-                    elif isinstance(value, Variable):
+                    elif isinstance(value, (Parameter, Variable)):
                         _items.append(value)
                     elif isinstance(value, dict):
                         add_item(value)
@@ -737,8 +737,8 @@ class Pipeline:
         left_ctx = self.context
         right_ctx = other.context
 
-        vars_by_name = dict(left_ctx.vars)
-        for name, var in right_ctx.vars.items():
+        vars_by_name = dict(left_ctx.contents)
+        for name, var in right_ctx.contents.items():
             existing = vars_by_name.get(name)
             if existing is None:
                 vars_by_name[name] = var
@@ -802,7 +802,7 @@ class Pipeline:
 
         group_items = []
         for item in items or []:
-            if isinstance(item, Variable):
+            if isinstance(item, (Variable, Parameter)):
                 existing = vars_by_name.get(item.name)
                 if existing is not None and existing is not item:
                     raise GroupError(f"Duplicate variable name {item.name!r}")
