@@ -405,7 +405,12 @@ class DamnitDB:
             *,
             added_at: float=None,
             start_time: float=None,
+            titles: dict[str, str]=None,
     ):
+        """Set variable values for a run, and optionally their titles.
+
+        Returns the metadata of variables whose title changed.
+        """
         timestamp = datetime.now(tz=timezone.utc).timestamp()
         rows = [
             self._prepare_variable_row(
@@ -446,8 +451,29 @@ class DamnitDB:
                     ON CONFLICT (proposal, run, name, version) DO UPDATE SET {col_updates}
                 """, rows)
 
-        if any(name not in existing_variables for name in reduced_data):
+            title_updates = {}
+            if titles:
+                old_titles = {
+                    row["name"]: row["title"] for row in
+                    self.conn.execute("SELECT name, title FROM variables").fetchall()
+                }
+                changed = [n for (n, t) in titles.items()
+                           if n not in old_titles or old_titles[n] != t]
+                self.conn.executemany("""
+                    INSERT INTO variables (name, title) VALUES (?, ?)
+                    ON CONFLICT (name) DO UPDATE SET title=excluded.title
+                """, [(n, titles[n]) for n in changed])
+
+                for n in changed:
+                    title_updates[n] = dict(self.conn.execute("""
+                        SELECT title, type, description, attributes
+                        FROM variables WHERE name = ?
+                    """, (n,)).fetchone())
+
+        if any(name not in existing_variables for name in reduced_data | title_updates):
             self.update_views()
+
+        return title_updates
 
     def _prepare_variable_row(
             self,

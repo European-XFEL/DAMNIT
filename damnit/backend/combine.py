@@ -405,13 +405,19 @@ class FileSubmissionProcessor:
             )
             return
 
+        with h5py.File(src) as f:
+            titles = json.loads(f.attrs.get("titles", "{}"))
         new_data = load_reduced_data(src)
         versions = combine(src, dst, db_path(damnit_dir), prop, run)
 
         with DamnitDB.from_dir(damnit_dir) as db:
             log.info("Updating database in %s with %s variables for p%d r%d",
                      damnit_dir, len(new_data), prop, run)
-            add_to_db(new_data, db, prop, run, versions)
+            title_updates = add_to_db(new_data, db, prop, run, versions, titles=titles)
+            for name, var in title_updates.items():
+                self.producer.send(db.kafka_topic, msg_dict(
+                    MsgKind.variable_set, {'name': name} | var
+                ))
             self.send_update(new_data, db.kafka_topic, prop, run)
 
     @staticmethod
@@ -457,11 +463,13 @@ def gather_all_fragments(damnit_dir: Path):
         run = int(m[2])
 
         new_data = load_reduced_data(p)
+        with h5py.File(p) as f:
+            titles = json.loads(f.attrs.get("titles", "{}"))
         versions = combine(
             p, h5_dir / f"p{proposal}_r{run}.h5", db_path(damnit_dir), proposal, run
         )
         with DamnitDB.from_dir(damnit_dir) as db:
-            add_to_db(new_data, db, proposal, run, versions)
+            add_to_db(new_data, db, proposal, run, versions, titles=titles)
 
 
 def interrupted(signum, frame):

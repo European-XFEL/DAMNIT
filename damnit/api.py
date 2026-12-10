@@ -748,7 +748,8 @@ def submit(proposal: int, run: int, variables, *, provenance,
     Args:
         proposal (int): Proposal number
         run (int): Run number
-        variables (dict): Mapping of names to arrays or DAMNIT Cell objects.
+        variables (dict): Mapping of names to arrays or DAMNIT Cell objects,
+            or to `(title, value)` tuples to also set the variable's title.
         provenance (str): A name for what produced these results.
         errors (dict): Mapping of names to exceptions, to make error messages
             visible in the table.
@@ -757,12 +758,10 @@ def submit(proposal: int, run: int, variables, *, provenance,
             relevant proposal.
     """
     from .backend.extract_data import notify_new_file
-    from .context import Cell, save_fragment
+    from .context import save_fragment
 
     proposal = operator.index(proposal)
     run = operator.index(run)
-    variables = {k: (v if isinstance(v, Cell) else Cell(v))
-                 for (k, v) in variables.items()}
     errors = errors or {}
 
     if damnit_dir is None:

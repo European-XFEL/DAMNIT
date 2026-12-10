@@ -69,6 +69,24 @@ def test_combiner_service(mock_db, mock_kafka_broker):
         np.testing.assert_array_equal(api_obj[56, "array"].read(), np.arange(15))
 
 
+def test_combiner_titles(mock_db, mock_kafka_broker):
+    db_dir, db = mock_db
+
+    with SubmitHelper(mock_kafka_broker, db, db_dir) as sh:
+        new_records = sh.submit_and_combine(1234, 56, {
+            "array": ("My array", Cell(np.arange(10))), "start_time": 1776335722
+        })
+        msgs = [json.loads(r.value) for r in new_records]
+        assert msgs[0]['msg_kind'] == MsgKind.variable_set.value
+        assert msgs[0]['data']['title'] == "My array"
+
+        api_obj = Damnit(db_dir)
+        assert api_obj[56, "array"].title == "My array"
+
+        sh.submit_and_combine(1234, 56, {"array": ("Renamed", np.arange(15))})
+        assert api_obj[56, "array"].title == "Renamed"
+
+
 def test_combiner_skips_unmonitored(mock_db, mock_kafka_broker, tmp_path):
     db_dir, db = mock_db
     listener_dir = tmp_path / "listener"

@@ -336,9 +336,18 @@ class DamnitFileWriter:
         ds.attrs['type'] = type(exc).__name__
 
 
-def save_fragment(damnit_dir: Path, proposal: int, run: int, vars: dict[str, Cell],
+def save_fragment(damnit_dir: Path, proposal: int, run: int, vars: dict,
            errors: dict[str, Exception], provenance=""):
     """Save one or more results into a fragment file, to be combined later"""
+    titles = {}
+    cells = {}
+    for name, value in vars.items():
+        # Tuples starting with a string can't be saved as data, so they're
+        # unambiguously (title, value).
+        if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+            titles[name], value = value
+        cells[name] = value if isinstance(value, Cell) else Cell(value)
+
     results_dir = damnit_dir / "extracted_data"
     results_dir.mkdir(parents=True, exist_ok=True)
     if results_dir.stat().st_uid == os.getuid():
@@ -347,8 +356,10 @@ def save_fragment(damnit_dir: Path, proposal: int, run: int, vars: dict[str, Cel
     timestamp = time.time()
 
     with atomic_create_h5(dir=results_dir, prefix=f"p{proposal}_r{run}.") as f:
+        if titles:
+            f.attrs["titles"] = json.dumps(titles)
         writer = DamnitFileWriter(f)
-        for name, cell in vars.items():
+        for name, cell in cells.items():
             if (summary := cell.get_summary(log_name=name)) is not None:
                 summary_attrs = cell.summary_attrs()
                 if isinstance(summary, np.ndarray):

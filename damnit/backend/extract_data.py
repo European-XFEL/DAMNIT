@@ -115,7 +115,8 @@ def load_reduced_data(h5_path):
         }
 
 
-def add_to_db(reduced_data, db: DamnitDB, proposal, run, versions: dict[str, VersionInfo]):
+def add_to_db(reduced_data, db: DamnitDB, proposal, run, versions: dict[str, VersionInfo],
+              titles=None):
     log.info("Adding p%d r%d to database, with %d columns",
              proposal, run, len(reduced_data))
 
@@ -132,12 +133,13 @@ def add_to_db(reduced_data, db: DamnitDB, proposal, run, versions: dict[str, Ver
     # Handle the start_time variable specially
     start_time = reduced_data.pop("start_time", None)
 
-    db.set_variables(
+    return db.set_variables(
         proposal,
         run,
         reduced_data,
         versions,
         start_time=None if start_time is None else start_time.value,
+        titles=titles,
     )
 
 
