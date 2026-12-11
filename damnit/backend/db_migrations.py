@@ -189,6 +189,8 @@ BEGIN
     );
 END;
 """,
+    # The trigger only fires on writes, which a read-only database cannot take
+    optional=True,
 )
 
 
