@@ -1,6 +1,7 @@
 import logging
 import re
 from pathlib import Path
+import extra_proposal
 
 from extra_data.read_machinery import find_proposal
 from PyQt6 import QtWidgets
@@ -71,19 +72,15 @@ def find_runs(runs: list[int], propnum: str) -> list[int]:
     return [run for run in runs if f'r{run:04}' in raw_runs]
 
 def find_all_runs(propnum: str) -> list[int]:
-    # takes the proposal number as text (what the user typed), returns a list of ints
-
-    """Return every run number found in the proposal's raw folder, sorted."""
+    """Return every run number found in the proposal's raw folder, sorted.
+    
+    propnum is the proposal number as text, as typed in the dialog.
+    Returns an empty list if the proposal cannot be found or read.
+    """
     try:
-        # find the proposal's folder on disk, e.g. propnum "700000" -> p700000
-        prop_dir = Path(find_proposal(f"p{int(propnum):06}"))
-        # list everything inside <proposal>/raw and keep just the names
-        names = [p.name for p in (prop_dir / 'raw').iterdir()]   # e.g. ['r0001', 'r0002']
-    except Exception:    # same reasons as find_runs: bad proposal, no permission
+        return extra_proposal.Proposal(int(propnum)).runs()
+    except Exception:
         return []
-
-    # keep only names like r0001; int(m[1]) turns the digits into a number
-    return sorted(int(m[1]) for n in names if (m := re.fullmatch(r"r(\d+)", n)))
 
 class ProcessingDialog(QtWidgets.QDialog):
     selected_runs = ()
@@ -91,32 +88,27 @@ class ProcessingDialog(QtWidgets.QDialog):
     no_vars_selected = False
 
     def __init__(self, proposal: str, runs: list[int], var_ids_titles, parent=None):
-        # the 3 arguments are exactly what process_runs passed in:
-        # proposal = "700000", runs = [5, 6, 7], var_ids_titles = the zip object
-        
-        super().__init__(parent)        # set up the Qt dialog itself
+        super().__init__(parent)    
 
         self.setWindowTitle("Process runs")
 
-        main_vbox = QtWidgets.QVBoxLayout() # vertical stack for the whole dialog
+        main_vbox = QtWidgets.QVBoxLayout()
         self.setLayout(main_vbox)
 
-        hbox1 = QtWidgets.QHBoxLayout() # one row: left part | right part
+        hbox1 = QtWidgets.QHBoxLayout()
         main_vbox.addLayout(hbox1)
 
-        grid1 = QtWidgets.QGridLayout() # LEFT: grid of label + field rows
+        grid1 = QtWidgets.QGridLayout()
         hbox1.addLayout(grid1)
-        vbox2 = QtWidgets.QVBoxLayout() # RIGHT: variable list and buttons
+        vbox2 = QtWidgets.QVBoxLayout()
         hbox1.addLayout(vbox2)
 
-        self.edit_prop = QtWidgets.QLineEdit(proposal)  # Proposal text box
-        #self.edit_prop.setInputMask('999900;_')  # 4-6 digits
-        grid1.addWidget(QtWidgets.QLabel("Proposal:"), 0, 0)    # row 0, column 0
-        grid1.addWidget(self.edit_prop, 0, 1)   # row 0, column 1
+        self.edit_prop = QtWidgets.QLineEdit(proposal)
+        grid1.addWidget(QtWidgets.QLabel("Proposal:"), 0, 0)    
+        grid1.addWidget(self.edit_prop, 0, 1)   
 
-        self.edit_runs = QtWidgets.QLineEdit(fmt_run_ranges(runs))  # "5-7"
+        self.edit_runs = QtWidgets.QLineEdit(fmt_run_ranges(runs)) 
         self.edit_runs.textChanged.connect(self.validate_runs)
-        # every edit of the Runs text calls validate_runs()
 
         self.runs_hint = QtWidgets.QLabel(RUNS_MSG) # the grey hint text
         self.runs_hint.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
@@ -124,13 +116,12 @@ class ProcessingDialog(QtWidgets.QDialog):
         grid1.addWidget(QtWidgets.QLabel("Runs:"), 1, 0)
         grid1.addWidget(self.edit_runs, 1, 1)
 
-        # NEW: checkbox under the Runs field
         self.check_all_runs = QtWidgets.QCheckBox("All runs in proposal")
-        self.check_all_runs.toggled.connect(self.on_all_runs_toggled)  # called on tick/untick
-        grid1.addWidget(self.check_all_runs, 2, 1)                     # row 2, under the field
-        self._runs_before_all = ""                                     # remembers typed text
+        self.check_all_runs.toggled.connect(self.on_all_runs_toggled)  
+        grid1.addWidget(self.check_all_runs, 2, 1)                     
+        self._runs_before_all = ""                                     
 
-        grid1.addWidget(self.runs_hint, 3, 0, 1, 2)                    # hint moved from row 2 to 3
+        grid1.addWidget(self.runs_hint, 3, 0, 1, 2)                    
 
         self.vars_list = QSearchableListWidget()
         self.vars_list.filter_widget.setPlaceholderText("Search variable")
@@ -179,10 +170,10 @@ class ProcessingDialog(QtWidgets.QDialog):
 
     def on_all_runs_toggled(self, checked: bool):
         if not checked:
-            return                                       # unticking: do nothing
+            return                                      
 
-        runs = find_all_runs(self.edit_prop.text())      # e.g. [1, 2, 3, 7]
-        self.edit_runs.setText(fmt_run_ranges(runs))     # box shows "1-3, 7"
+        runs = find_all_runs(self.edit_prop.text())      
+        self.edit_runs.setText(fmt_run_ranges(runs))     
         if not runs:
             self.runs_hint.setText("No runs found in this proposal")
 
@@ -212,7 +203,6 @@ class ProcessingDialog(QtWidgets.QDialog):
             itm.setCheckState(Qt.CheckState.Unchecked)
 
     def save_vars_selection(self):
-        # We save the deselected variables, so new variables are selected
         global deselected_vars
         deselected_vars = {
             itm.data(Qt.ItemDataRole.UserRole) for itm in self._var_list_items()
@@ -227,7 +217,6 @@ class ProcessingDialog(QtWidgets.QDialog):
         self.save_vars_selection()
         super().reject()
 
-    # Results (along with .selected_runs)
     def proposal_num(self) -> str:
         return self.edit_prop.text()
 
@@ -237,8 +226,7 @@ class ProcessingDialog(QtWidgets.QDialog):
 
     def extraction_requests(self) -> list[ExtractionRequest]:
         prop = int(self.proposal_num())
-        # If all variables are selected, don't specify them explicitly, so that
-        # newly added functions will also be executed.
+
         if self.all_vars_selected:
             var_ids = ()
         else:
