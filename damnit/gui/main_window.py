@@ -12,7 +12,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import xarray as xr
-from kafka.errors import NoBrokersAvailable
+from kafka.errors import BrokerNotAvailableError
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.Qsci import QsciLexerPython, QsciScintilla
 from PyQt6.QtCore import Qt, QTimer
@@ -618,7 +618,7 @@ da-dev@xfel.eu"""
 
         try:
             self.update_agent = UpdateAgent(self.db_id)
-        except NoBrokersAvailable:
+        except BrokerNotAvailableError:
             QtWidgets.QMessageBox.warning(self, "Broker connection failed",
                                           f"Could not connect to any Kafka brokers at: {' '.join(update_brokers())}\n\n" +
                                           "DAMNIT can operate offline, but it will not receive any updates from new or reprocessed runs.")

@@ -31,7 +31,7 @@ backend = [
     "EXtra-data",
     "EXtra-proposal",
     "ipython",
-    "kafka-python <3",  # nafka depends on kafka-python v2 internals
+    "kafka-python >=3,<4",  # nafka depends on kafka-python v2 internals
     "kaleido",  # used in plotly to convert figures to images
     "matplotlib",
     "numpy",
@@ -63,7 +63,7 @@ test = [
     "pytest-timeout",
     "pytest-venv",
     "testpath",
-    "nafka",
+    "nafka >=0.2",
 ]
 docs = [
     "mkdocs",
