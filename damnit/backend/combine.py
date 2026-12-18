@@ -48,11 +48,34 @@ def _dimension_scale_name(dataset: h5py.Dataset) -> str:
     return str(name)
 
 
+class _DimensionIds:
+    """Track file-wide NetCDF dimension IDs for one fragment merge."""
+
+    def __init__(self):
+        self.next_id = None
+
+    def offset(self, fdst: h5py.File) -> int:
+        # Only xarray copies need dimension IDs. Scan once on the first copy.
+        if self.next_id is None:
+            self.next_id = 0
+            fdst.visititems(self._collect)
+        return self.next_id
+
+    def _collect(self, _, obj):
+        if isinstance(obj, h5py.Dataset) and obj.is_scale and "_Netcdf4Dimid" in obj.attrs:
+            self.record(obj.attrs["_Netcdf4Dimid"])
+
+    def record(self, dimid):
+        self.next_id = max(self.next_id, int(dimid) + 1)
+
+
 # HDF5's copy function (H5Ocopy) doesn't work correctly with dimension scales,
 # which are used on NetCDF4 data (saved xarray objects). We work around that by
 # rebuilding manually its dimension-scale metadata.
 # https://github.com/HDFGroup/hdf5/issues/6200
-def copy_h5_obj_rebuild_dimscales(fsrc: h5py.File, fdst: h5py.File, path: str) -> None:
+def copy_h5_obj_rebuild_dimscales(
+    fsrc: h5py.File, fdst: h5py.File, path: str, dimids: _DimensionIds,
+) -> None:
     """
     Copy an HDF5 object and rebuild its dimension-scale metadata.
 
@@ -91,20 +114,7 @@ def copy_h5_obj_rebuild_dimscales(fsrc: h5py.File, fdst: h5py.File, path: str) -
                     (dataset.name, index, dimension.label, scale_paths)
                 )
 
-    # NetCDF-C treats dimension IDs as file-wide, while each fragment starts
-    # allocating them independently.
-    destination_dimids: list[int] = []
-
-    def collect_dimension_ids(_, obj):
-        if (
-            isinstance(obj, h5py.Dataset)
-            and obj.is_scale
-            and "_Netcdf4Dimid" in obj.attrs
-        ):
-            destination_dimids.append(int(obj.attrs["_Netcdf4Dimid"]))
-
-    fdst.visititems(collect_dimension_ids)
-    dimid_offset = max(destination_dimids, default=-1) + 1
+    dimid_offset = dimids.offset(fdst)
 
     parent = posixpath.dirname(path)
 
@@ -154,6 +164,8 @@ def copy_h5_obj_rebuild_dimscales(fsrc: h5py.File, fdst: h5py.File, path: str) -
                 and name in ("_Netcdf4Dimid", "_Netcdf4Coordinates")
             ):
                 value = value + dimid_offset
+                if name == "_Netcdf4Dimid" and src_obj.name in scale_names:
+                    dimids.record(value)
 
             dst_obj.attrs.create(
                 name,
@@ -163,11 +175,13 @@ def copy_h5_obj_rebuild_dimscales(fsrc: h5py.File, fdst: h5py.File, path: str) -
             )
 
 
-def copy_h5_obj(fsrc: h5py.File, fdst: h5py.File, path: str) -> None:
+def copy_h5_obj(
+    fsrc: h5py.File, fdst: h5py.File, path: str, dimids: _DimensionIds,
+) -> None:
     objtype = fsrc[path].attrs.get("_damnit_objtype", "")
 
     if objtype in (DataType.DataArray.value, DataType.Dataset.value):
-        copy_h5_obj_rebuild_dimscales(fsrc, fdst, path)
+        copy_h5_obj_rebuild_dimscales(fsrc, fdst, path, dimids)
     else:
         fsrc.copy(path, fdst, path, expand_refs=True)
 
@@ -187,13 +201,13 @@ def delete_variable(fdst: h5py.File, name):
         fdst.pop(f"{special_grp}/{name}", None)
 
 
-def copy_variable(fsrc: h5py.File, fdst: h5py.File, name: str):
+def copy_variable(fsrc: h5py.File, fdst: h5py.File, name: str, dimids: _DimensionIds):
     if name in fsrc:
-        copy_h5_obj(fsrc, fdst, name)
+        copy_h5_obj(fsrc, fdst, name, dimids)
 
     for special_grp in SPECIAL_GROUPS:
         if name in fsrc.get(special_grp, ()):
-            copy_h5_obj(fsrc, fdst, f"{special_grp}/{name}") 
+            copy_h5_obj(fsrc, fdst, f"{special_grp}/{name}", dimids)
 
 
 def combine(src: Path, dst: Path):
@@ -210,9 +224,10 @@ def combine(src: Path, dst: Path):
 
     t0 = time.perf_counter()
     with h5py.File(src) as fsrc, h5py.File(dst, 'r+') as fdst:
+        dimids = _DimensionIds()
         for name in fragment_variables(fsrc):
             delete_variable(fdst, name)
-            copy_variable(fsrc, fdst, name)
+            copy_variable(fsrc, fdst, name, dimids)
 
     src.unlink()
     t1 = time.perf_counter()
