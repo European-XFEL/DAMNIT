@@ -1,11 +1,12 @@
 import os
+from contextlib import closing
 
 import numpy as np
 import pytest
 
 from damnit.backend.db import (BlobTypes, DamnitDB, ReducedData, blob2complex,
                                blob2numpy, complex2blob, numpy2blob)
-from damnit.backend.db_migrations import latest_version
+from damnit.backend.db_migrations import apply_migrations, latest_version
 import sqlite3
 from pathlib import Path
 
@@ -276,6 +277,7 @@ def test_new_db_schema_is_latest(tmp_path):
 # The drops that undo what each format version adds, newest first,
 # since the v4 trigger sits on a v3 table
 SCHEMA_ADDED_IN = {
+    6: ["DROP INDEX variable_grid_summary"],
     5: ["DROP INDEX variable_timestamp"],
     4: ["DROP TRIGGER delete_orphan_tags_after_variable_tag_delete"],
     3: ["DROP TABLE variable_tags", "DROP TABLE tags"],
@@ -314,6 +316,20 @@ def test_upgrade_from_v2_creates_backup_and_applies_missing(tmp_path):
     assert index is not None
 
 
+def test_failed_grid_index_upgrade_rolls_back(tmp_path):
+    make_db_at_version(tmp_path, 5)
+
+    def fail_version_update(version):
+        raise RuntimeError("version update failed")
+
+    with closing(sqlite3.connect(tmp_path / "runs.sqlite")) as con:
+        with pytest.raises(RuntimeError, match="version update failed"):
+            apply_migrations(con, 5, 6, fail_version_update)
+        assert "variable_grid_summary" not in {
+            r[1] for r in con.execute("PRAGMA index_list(run_variables)")
+        }
+
+
 def test_min_openable_version_guard(tmp_path):
     # Create a legacy DB with version 0 (unsupported)
     db_path = Path(tmp_path) / "runs.sqlite"
@@ -343,13 +359,13 @@ def test_open_readonly(tmp_path):
     assert "damnit_python" not in DamnitDB.from_dir(tmp_path).metameta
 
 
-def test_open_readonly_skips_optional_upgrade(tmp_path):
-    # v3 lacks only the v4 trigger and the v5 index, which readers work without
-    make_db_at_version(tmp_path, 3)
+@pytest.mark.parametrize("version", [3, 5])
+def test_open_readonly_skips_optional_upgrade(tmp_path, version):
+    make_db_at_version(tmp_path, version)
     os.chmod(tmp_path, 0o500)
 
     with DamnitDB.from_dir(tmp_path) as db:
-        assert db.metameta["data_format_version"] == 3
+        assert db.metameta["data_format_version"] == version
 
 
 def test_open_readonly_fails_on_required_upgrade(tmp_path):

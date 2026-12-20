@@ -225,7 +225,15 @@ To add database changes:
 
 2. Add a short note to `docs/internals.md` to keep a brief changelog.
 
-### v5 (current)
+### v6 (current)
+
+Adds the optional `variable_grid_summary` index on `run_variables`. It covers
+grid metadata and scalar values, including complex numbers. Image, trendline
+and NumPy array payloads stay in the table.
+SQLite updates the index together with each cell. The unique `variable_version`
+index still enforces the cell key.
+
+### v5
 
 Adds the `variable_timestamp` index on `run_variables.timestamp`, so reading
 the variables changed since a given time does not scan the whole table.
