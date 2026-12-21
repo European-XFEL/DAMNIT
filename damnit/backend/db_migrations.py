@@ -204,6 +204,23 @@ CREATE INDEX IF NOT EXISTS variable_timestamp ON run_variables (timestamp);
 )
 
 
+migration_step(
+    to_version=6,
+    description="Cover grid metadata and scalar reads without duplicating media payloads.",
+    schema="""\
+BEGIN;
+CREATE INDEX IF NOT EXISTS variable_grid_summary ON run_variables (
+    proposal, run, name, version, timestamp, typeof(value), summary_type,
+    attributes, provenance, max_diff,
+    -- Complex numbers are scalars stored as BLOBs.
+    CASE WHEN typeof(value) != 'blob' OR summary_type = 'complex'
+         THEN value ELSE NULL END
+);
+""",
+    optional=True,
+)
+
+
 def pending_migrations(from_version: int, to_version: int) -> Iterable[Migration]:
     _assert_valid_migrations()
     for m in sorted(MIGRATIONS, key=lambda x: x.to_version):
