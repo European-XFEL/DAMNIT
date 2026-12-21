@@ -889,9 +889,10 @@ def test_extractor(mock_ctx, mock_db, mock_run, mock_kafka_broker, monkeypatch):
     # This works because we loaded damnit.context above
     from ctxrunner import main
 
-    # Process run
-    with patch("ctxrunner.extra_data.open_run", return_value=mock_run):
+    # Proc files may still be in the middle of being written.
+    with patch("ctxrunner.extra_data.open_run", return_value=mock_run) as open_run:
         main(['exec', '1234', '42', 'raw'])
+        open_run.assert_called_once_with(1234, 42, data="raw")
     gather_all_fragments(db_dir)
     out_path = db_dir / "extracted_data" / "p1234_r42.h5"
 

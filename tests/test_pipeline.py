@@ -1,6 +1,7 @@
 import logging
 import re
 from textwrap import dedent
+from unittest.mock import patch
 
 import h5py
 import pytest
@@ -390,6 +391,7 @@ def test_pipeline_select_filters():
 
     raw_only = pipe.select(run_data="raw")
     assert set(raw_only.vars) == {"a", "c"}
+    assert set(pipe.with_context(run_data="raw").select().vars) == {"a", "c"}
 
 
 def test_pipeline_select_then_add_does_not_resurrect_filtered_vars():
@@ -423,7 +425,9 @@ def test_pipeline_select_run_data_overrides_execution(mock_run):
 
     pipe = Pipeline().add(raw_var, proc_var)
     selected = pipe.select(run_data="raw")
-    res = selected.with_context(data=mock_run, proposal=1, run_number=1).execute()
+    with patch("extra_data.open_run", return_value=mock_run) as open_run:
+        res = selected.with_context(proposal=1, run_number=1).execute()
+        open_run.assert_called_once_with(1, 1, data="raw")
     assert "raw_var" in res.cells
     assert "proc_var" not in res.cells
 

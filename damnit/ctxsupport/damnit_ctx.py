@@ -644,6 +644,7 @@ class Pipeline:
             proposal=self.proposal,
             run_number=self.run_number,
             data=self.data,
+            run_data=self.run_data,
             param_values=self.param_values.copy(),
             _context=self._context,
         )
@@ -707,7 +708,7 @@ class Pipeline:
 
         Notes:
             - The returned Pipeline inherits context fields (proposal, run_number,
-              data, param_values, name) from self.
+              data, run_data, param_values, name) from self.
             - The compiled context code is taken from self.
         """
         if not isinstance(other, Pipeline):
@@ -828,17 +829,14 @@ class Pipeline:
         return cls(name=name, _context=ctx)
 
     def select(self, *, variables=(), match=(), run_data=None, cluster=None):
-        """Return a new Pipeline filtered to a subset of variables."""
-        run_data = self._normalize_run_data(run_data)
-        filtered = self.context.filter(
-            run_data=run_data,
+        """Filter variables and use the selected run data when opening the run."""
+        new_pipe = self.with_context(run_data=run_data)
+        new_pipe._context = self.context.filter(
+            run_data=new_pipe.run_data,
             cluster=cluster,
             name_matches=match,
             variables=variables,
         )
-
-        new_pipe = self.copy()
-        new_pipe._context = filtered
         return new_pipe
 
     def execute(self, *, data=None, param_values=None):
