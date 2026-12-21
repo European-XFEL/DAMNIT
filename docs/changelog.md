@@ -12,6 +12,8 @@ Changed:
 
 Fixed:
 
+- Core: Raw extraction jobs only open raw files, so they can run while
+  processed files are still being written.
 - API: `VariableData` uses the variable name when submitted data has no title.
 
 ## [0.4.0]
