@@ -179,6 +179,62 @@ def test_combine_special_group_only(mock_db, mock_kafka_broker):
             assert f[".errors/error_only"].asstr()[()] == "boom"
 
 
+def test_combine_scans_destination_once(tmp_path, monkeypatch):
+    dst = tmp_path / "combined.h5"
+    src = tmp_path / "fragment.h5"
+    with h5py.File(dst, "w") as f:
+        writer = DamnitFileWriter(f)
+        writer.store_data("replace", xr.DataArray([3], dims="old", name="data"))
+        writer.store_data("original", xr.DataArray([1, 2], dims="x", name="data"))
+        # Dimension IDs can have gaps after previous replacements.
+        for ds in f["original"].values():
+            ds.attrs.modify("_Netcdf4Dimid", 8)
+
+    scans = []
+    visititems = h5py.File.visititems
+
+    def track_scan(file, callback):
+        if file.filename == str(dst):
+            scans.append(file.filename)
+        return visititems(file, callback)
+
+    monkeypatch.setattr(h5py.File, "visititems", track_scan)
+    with h5py.File(src, "w") as f:
+        f.create_dataset("scalar", data=42)
+    combine(src, dst)
+    assert not scans
+
+    for iteration in range(2):
+        with h5py.File(src, "w") as f:
+            writer = DamnitFileWriter(f)
+            for name, dim in [("replace", "y"), ("added", "z")]:
+                writer.store_data(name, xr.DataArray([iteration], dims=dim, name="data"))
+                # Reuse the same source ID so the offset must advance between copies.
+                for ds in f[name].values():
+                    ds.attrs.modify("_Netcdf4Dimid", 0)
+        combine(src, dst)
+        assert len(scans) == iteration + 1
+        with h5py.File(dst) as f:
+            assert f["scalar"][()] == 42
+            assert "old" not in f["replace"]
+            ids = set()
+            for name, dim in [("original", "x"), ("replace", "y"), ("added", "z")]:
+                group = f[name]
+                scale = group[dim]
+                dimid = int(scale.attrs["_Netcdf4Dimid"])
+                assert dimid == group["data"].attrs["_Netcdf4Dimid"]
+                if name == "original":
+                    assert dimid == 8
+                else:
+                    assert dimid > 8
+                ids.add(dimid)
+                assert group["data"].dims[0][0] == scale
+                np.testing.assert_array_equal(
+                    group["data"][:], [1, 2] if name == "original" else [iteration]
+                )
+            assert len(ids) == 3
+
+
 @pytest.mark.skipif(find_spec("netCDF4") is None, reason="netCDF4 not installed")
 def test_combine_netcdf_dimensions(tmp_path):
     import netCDF4
