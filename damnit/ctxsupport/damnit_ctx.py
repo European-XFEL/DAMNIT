@@ -14,7 +14,7 @@ import re
 import sys
 from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import  InitVar, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from types import NoneType
@@ -401,7 +401,7 @@ class Cell:
         return d
 
 
-def _normalize_tags(tags) -> tuple[str]:
+def _normalize_tags(tags) -> tuple[str, ...]:
     if tags is None:
         return ()
     if isinstance(tags, str):
@@ -482,12 +482,22 @@ def Group(
         cls.__damnit_group_config__ = RESERVED_GROUP_FIELDS.copy()
         cls.__damnit_group_config__["tags"] = tags
 
+        group_params = {
+            name: o for (name, o) in cls.__dict__.items() if isinstance(o, Parameter)
+        }
+        param_names = tuple(group_params)
+
         annotations = dict(getattr(cls, "__annotations__", {}))
         annotations.update({
             "name": str | None,
             "title": str | None,
             "tags": Iterable[str] | str | None,
             "sep": str,
+        } | {
+            # Define InitVars for parameters, to allow them to be overridden
+            # at group instantiation.
+            name: InitVar[type(p.default)]
+            for name, p in group_params.items()
         })
         cls.__annotations__ = annotations
 
@@ -498,10 +508,18 @@ def Group(
 
         original_post_init = getattr(cls, "__post_init__", None)
 
-        def __post_init__(self):
+        def __post_init__(self, *param_args):
             self.tags = _normalize_tags(self.tags)
             if self.title is None:
                 self.title = self.name
+
+            # dataclass InitVars are passed in positionally, in the same order
+            # that they were defined.
+            for name, val in zip(param_names, param_args):
+                if isinstance(val, Parameter):
+                    continue  # dataclass passed the class attribute in as a default
+                param = getattr(self, name)
+                setattr(self, name, replace(param, default=val))
 
             if original_post_init is not None:
                 original_post_init(self)
@@ -652,8 +670,8 @@ class Pipeline:
     def add(self, *items):
         """Add Variables or Group instances to this Pipeline.
 
-        Items can be Variables, Group instances, dict[str, Group], or sequences
-        of them.
+        Items can be Variables, Parameters, Group instances, dict[str, Group],
+        or sequences of them.
         """
         _items = []
 
@@ -664,7 +682,7 @@ class Pipeline:
             )
 
         def add_item(item):
-            if isinstance(item, Variable) or is_group_instance(item):
+            if isinstance(item, (Variable, Parameter)) or is_group_instance(item):
                 _items.append(item)
                 return
             if isinstance(item, (str, bytes, bytearray)):
@@ -675,7 +693,7 @@ class Pipeline:
                         if value.name is None:
                             value.name = key
                         _items.append(value)
-                    elif isinstance(value, Variable):
+                    elif isinstance(value, (Parameter, Variable)):
                         _items.append(value)
                     elif isinstance(value, dict):
                         add_item(value)
@@ -719,8 +737,8 @@ class Pipeline:
         left_ctx = self.context
         right_ctx = other.context
 
-        vars_by_name = dict(left_ctx.vars)
-        for name, var in right_ctx.vars.items():
+        vars_by_name = dict(left_ctx.contents)
+        for name, var in right_ctx.contents.items():
             existing = vars_by_name.get(name)
             if existing is None:
                 vars_by_name[name] = var
@@ -784,7 +802,7 @@ class Pipeline:
 
         group_items = []
         for item in items or []:
-            if isinstance(item, Variable):
+            if isinstance(item, (Variable, Parameter)):
                 existing = vars_by_name.get(item.name)
                 if existing is not None and existing is not item:
                     raise GroupError(f"Duplicate variable name {item.name!r}")
@@ -827,7 +845,7 @@ class Pipeline:
         ctx = ContextFile.from_str(code, path)
         return cls(name=name, _context=ctx)
 
-    def select(self, *, variables=(), match=(), run_data=None, cluster=None):
+    def select(self, *, variables=(), match=(), set_params=(), run_data=None, cluster=None):
         """Return a new Pipeline filtered to a subset of variables."""
         run_data = self._normalize_run_data(run_data)
         filtered = self.context.filter(
@@ -835,6 +853,7 @@ class Pipeline:
             cluster=cluster,
             name_matches=match,
             variables=variables,
+            set_params=set_params,
         )
 
         new_pipe = self.copy()
@@ -894,6 +913,10 @@ class Pipeline:
         """Return the compiled Variable mapping."""
         return self.context.vars
 
+    @property
+    def params(self):
+        return self.context.params
+
     def vars_to_dict(self, inc_transient=False):
         """Return variable metadata suitable for database storage."""
         return self.context.vars_to_dict(inc_transient=inc_transient)
@@ -911,3 +934,28 @@ def pipeline_scope():
     finally:
         # Reset default pipeline state
         _DEFAULT_PIPELINE_STATE.reset(token)
+
+
+@dataclass()
+class Parameter:
+    default: int | float | bool | str
+    name: str | None = None
+    title: str | None = None
+    description: str = ""
+    tags: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if not isinstance(self.default, (str, int, float, bool)):
+            raise ValueError("Parameter type should be str/int/float/bool")
+
+    def type_name(self):  # Naming scheme matching user-editable variables
+        t = type(self.default)
+        if t is str:
+            return 'string'
+        elif t is int:
+            return 'integer'
+        elif t is float:
+            return 'number'
+        elif t is bool:
+            return 'boolean'
+        raise ValueError(f"Unexpected parameter type {t}")
