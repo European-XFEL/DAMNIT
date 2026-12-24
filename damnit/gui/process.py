@@ -1,6 +1,7 @@
 import logging
 import re
 from pathlib import Path
+import extra_proposal
 
 from extra_data.read_machinery import find_proposal
 from PyQt6 import QtWidgets
@@ -70,14 +71,27 @@ def find_runs(runs: list[int], propnum: str) -> list[int]:
 
     return [run for run in runs if f'r{run:04}' in raw_runs]
 
+def find_all_runs(propnum: str) -> list[int]:
+    """Return every run number found in the proposal's raw folder, sorted.
+
+    propnum is the proposal number as text, as typed in the dialog.
+    Returns an empty list if the proposal cannot be found or read.
+    """
+    try:
+        return extra_proposal.Proposal(int(propnum)).runs()
+    except Exception:
+        return []
 
 class ProcessingDialog(QtWidgets.QDialog):
     selected_runs = ()
     all_vars_selected = False
     no_vars_selected = False
 
-    def __init__(self, proposal: str, runs: list[int], var_ids_titles, parent=None):
+    def __init__(self, proposal: str, runs: list[int], var_ids_titles, tags=None, parent=None):
         super().__init__(parent)
+
+        self.tags = tags or {}
+        print('WE got tags', self.tags)
 
         self.setWindowTitle("Process runs")
 
@@ -93,18 +107,37 @@ class ProcessingDialog(QtWidgets.QDialog):
         hbox1.addLayout(vbox2)
 
         self.edit_prop = QtWidgets.QLineEdit(proposal)
-        #self.edit_prop.setInputMask('999900;_')  # 4-6 digits
-        grid1.addWidget(QtWidgets.QLabel("Proposal:"), 0, 0)
-        grid1.addWidget(self.edit_prop, 0, 1)
+        grid1.addWidget(QtWidgets.QLabel("Proposal:"), 0, 0)    
+        grid1.addWidget(self.edit_prop, 0, 1)   
 
-        self.edit_runs = QtWidgets.QLineEdit(fmt_run_ranges(runs))
+        self.edit_runs = QtWidgets.QLineEdit(fmt_run_ranges(runs)) 
         self.edit_runs.textChanged.connect(self.validate_runs)
-        self.runs_hint = QtWidgets.QLabel(RUNS_MSG)
+
+        self.runs_hint = QtWidgets.QLabel(RUNS_MSG) # the grey hint text
         self.runs_hint.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.runs_hint.setWordWrap(True)
         grid1.addWidget(QtWidgets.QLabel("Runs:"), 1, 0)
         grid1.addWidget(self.edit_runs, 1, 1)
-        grid1.addWidget(self.runs_hint, 2, 0, 1, 2)
+
+        self.check_all_runs = QtWidgets.QCheckBox("All runs in proposal")
+        self.check_all_runs.toggled.connect(self.on_all_runs_toggled)  
+        grid1.addWidget(self.check_all_runs, 2, 1)                     
+        self._runs_before_all = ""                                     
+
+        grid1.addWidget(self.runs_hint, 3, 0, 1, 2)                    
+
+        # list of tags: ticking a tag will select its variables (added in a later step)
+        self.tags_list = QtWidgets.QListWidget()
+        self.tags_list.setMaximumHeight(90)
+        vbox2.addWidget(QtWidgets.QLabel("Tags:"))
+        vbox2.addWidget(self.tags_list)
+
+        for tag in sorted(self.tags):
+            itm = QtWidgets.QListWidgetItem(tag)
+            itm.setCheckState(Qt.CheckState.Unchecked)
+            self.tags_list.addItem(itm)
+
+        self.tags_list.itemChanged.connect(self.on_tag_toggled)
 
         self.vars_list = QSearchableListWidget()
         self.vars_list.filter_widget.setPlaceholderText("Search variable")
@@ -151,6 +184,33 @@ class ProcessingDialog(QtWidgets.QDialog):
             self.runs_hint.setText(RUNS_MSG)
         self.validate()
 
+    def on_all_runs_toggled(self, checked: bool):
+        if not checked:
+            return                                      
+
+        runs = find_all_runs(self.edit_prop.text())      
+        self.edit_runs.setText(fmt_run_ranges(runs))     
+        if not runs:
+            self.runs_hint.setText("No runs found in this proposal")
+
+
+    def selected_tags(self) -> list[str]:
+        return [self.tags_list.item(i).text()
+                for i in range(self.tags_list.count())
+                if self.tags_list.item(i).checkState() == Qt.CheckState.Checked]
+
+    def on_tag_toggled(self):
+        tags = self.selected_tags()
+
+        ids = set()
+        for tag in tags:
+            ids.update(self.tags[tag])
+
+        for itm in self._var_list_items():
+            on = not tags or itm.data(Qt.ItemDataRole.UserRole) in ids
+            itm.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+
+
     def validate_vars(self):
         checks = [itm.checkState() == Qt.CheckState.Checked for itm in self._var_list_items()]
         self.all_vars_selected = all_sel = all(checks)
@@ -175,8 +235,8 @@ class ProcessingDialog(QtWidgets.QDialog):
         for itm in self._var_list_items():
             itm.setCheckState(Qt.CheckState.Unchecked)
 
+
     def save_vars_selection(self):
-        # We save the deselected variables, so new variables are selected
         global deselected_vars
         deselected_vars = {
             itm.data(Qt.ItemDataRole.UserRole) for itm in self._var_list_items()
@@ -191,7 +251,6 @@ class ProcessingDialog(QtWidgets.QDialog):
         self.save_vars_selection()
         super().reject()
 
-    # Results (along with .selected_runs)
     def proposal_num(self) -> str:
         return self.edit_prop.text()
 
@@ -201,8 +260,7 @@ class ProcessingDialog(QtWidgets.QDialog):
 
     def extraction_requests(self) -> list[ExtractionRequest]:
         prop = int(self.proposal_num())
-        # If all variables are selected, don't specify them explicitly, so that
-        # newly added functions will also be executed.
+
         if self.all_vars_selected:
             var_ids = ()
         else:

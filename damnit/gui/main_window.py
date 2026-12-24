@@ -1040,7 +1040,9 @@ da-dev@xfel.eu"""
         var_ids_titles = zip(self.table.computed_columns(),
                              self.table.computed_columns(by_title=True))
 
-        dlg = ProcessingDialog(str(prop), sel_runs, var_ids_titles, parent=self)
+        tags = {tag: self.db.get_variables_by_tag(tag) for tag in self.db.get_all_tags()}
+
+        dlg = ProcessingDialog(str(prop), sel_runs, var_ids_titles, tags, parent=self)
         if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
             submitter = ExtractionSubmitter(self.context_dir, self.db)
 
