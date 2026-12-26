@@ -403,7 +403,7 @@ class ContextFile:
         for name, var in self.vars.items():
             mymdc_args = var.arg_dependencies("mymdc#")
             for arg_name, annotation in mymdc_args.items():
-                if annotation not in ["sample_name", "run_type", "techniques"]:
+                if annotation not in ["sample_name", "run_type", "techniques", "description"]:
                     problems.append(f"Argument '{arg_name}' of variable '{name}' has an invalid MyMdC dependency: '{annotation}'")
 
         if problems:
@@ -560,7 +560,11 @@ class ContextFile:
                         if metadata is None:
                             metadata = extra_proposal.Proposal(proposal)[run_number]
                         field = annotation.removeprefix('mymdc#')
-                        kwargs[arg_name] = getattr(metadata, field)()
+                        if field == "description":
+                            # EXtra-proposal has no description() method yet, so read it from the run record
+                            kwargs[arg_name] = metadata.proposal._run_info(run_number)["description"]
+                        else:
+                            kwargs[arg_name] = getattr(metadata, field)()
 
                     elif annotation == "meta#run_number":
                         kwargs[arg_name] = run_number
